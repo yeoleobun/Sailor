@@ -3,6 +3,11 @@ import AppKit
 @main
 @MainActor
 final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private struct RememberedLocationSelection {
+        let ssid: String
+        let locationName: String
+    }
+
     private var statusItem: NSStatusItem!
     private var anchorIconView: AnchorStatusIconView!
     private var menu: NSMenu!
@@ -82,7 +87,7 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 2. System-Configured Network Locations (picking one switches & remembers for current Wi-Fi)
+        // 2. System-Configured Network Locations (shows current; hover to switch & remember for current Wi-Fi)
         menu.addItem(NSMenuItem.sectionHeader(title: "Network Location"))
 
         if store.locations.isEmpty {
@@ -90,6 +95,9 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             emptyItem.isEnabled = false
             menu.addItem(emptyItem)
         } else {
+            let currentName = store.activeLocation?.name ?? store.locations.first?.name ?? "Unknown"
+            let currentLocationItem = NSMenuItem(title: currentName, action: nil, keyEquivalent: "")
+            let locationSubmenu = NSMenu()
             for location in store.locations {
                 let item = NSMenuItem(
                     title: location.name,
@@ -99,8 +107,10 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.target = self
                 item.representedObject = location
                 item.state = location.isCurrent ? .on : .off
-                menu.addItem(item)
+                locationSubmenu.addItem(item)
             }
+            currentLocationItem.submenu = locationSubmenu
+            menu.addItem(currentLocationItem)
         }
 
         menu.addItem(.separator())
@@ -118,8 +128,35 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             rememberedSubmenu.addItem(noneItem)
         } else {
             for (ssid, locName) in sortedPairs {
-                let pairItem = NSMenuItem(title: "\(ssid) → \(locName)", action: nil, keyEquivalent: "")
-                let pairSubmenu = NSMenu()
+                let networkItem = NSMenuItem(title: ssid, action: nil, keyEquivalent: "")
+                let networkSubmenu = NSMenu()
+
+                var matchedKnownLocation = false
+                for location in store.locations {
+                    let locItem = NSMenuItem(
+                        title: location.name,
+                        action: #selector(selectRememberedLocationItem(_:)),
+                        keyEquivalent: ""
+                    )
+                    locItem.target = self
+                    locItem.representedObject = RememberedLocationSelection(
+                        ssid: ssid,
+                        locationName: location.name
+                    )
+                    let isSelected = (location.name == locName)
+                    if isSelected { matchedKnownLocation = true }
+                    locItem.state = isSelected ? .on : .off
+                    networkSubmenu.addItem(locItem)
+                }
+
+                if !matchedKnownLocation {
+                    let missingItem = NSMenuItem(title: "\(locName) (Missing)", action: nil, keyEquivalent: "")
+                    missingItem.isEnabled = false
+                    missingItem.state = .on
+                    networkSubmenu.addItem(missingItem)
+                }
+
+                networkSubmenu.addItem(.separator())
                 let forgetItem = NSMenuItem(
                     title: "Forget \"\(ssid)\"",
                     action: #selector(forgetSSIDItem(_:)),
@@ -127,9 +164,10 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
                 forgetItem.target = self
                 forgetItem.representedObject = ssid
-                pairSubmenu.addItem(forgetItem)
-                pairItem.submenu = pairSubmenu
-                rememberedSubmenu.addItem(pairItem)
+                networkSubmenu.addItem(forgetItem)
+
+                networkItem.submenu = networkSubmenu
+                rememberedSubmenu.addItem(networkItem)
             }
             rememberedSubmenu.addItem(.separator())
             let clearItem = NSMenuItem(title: "Clear All…", action: #selector(clearAllRemembered), keyEquivalent: "")
@@ -139,10 +177,10 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rememberedItem.submenu = rememberedSubmenu
         menu.addItem(rememberedItem)
 
-        // 3b. Fallback Location for New / Unrecognized Wi-Fi (defaults to Automatic)
-        let fallbackTitle = store.fallbackLocationName.map { "New Wi-Fi → \($0)" } ?? "New Wi-Fi → Do Nothing"
-        let fallbackItem = NSMenuItem(title: fallbackTitle, action: nil, keyEquivalent: "")
+        // 3b. Fallback Location for New / Unrecognized Networks (defaults to Automatic)
+        let fallbackItem = NSMenuItem(title: "New Network", action: nil, keyEquivalent: "")
         let fallbackSubmenu = NSMenu()
+        var matchedFallbackLocation = (store.fallbackLocationName == nil)
         for location in store.locations {
             let locItem = NSMenuItem(
                 title: location.name,
@@ -151,8 +189,16 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             locItem.target = self
             locItem.representedObject = location.name
-            locItem.state = (store.fallbackLocationName == location.name) ? .on : .off
+            let isSelected = (store.fallbackLocationName == location.name)
+            if isSelected { matchedFallbackLocation = true }
+            locItem.state = isSelected ? .on : .off
             fallbackSubmenu.addItem(locItem)
+        }
+        if !matchedFallbackLocation, let fallbackName = store.fallbackLocationName {
+            let missingItem = NSMenuItem(title: "\(fallbackName) (Missing)", action: nil, keyEquivalent: "")
+            missingItem.isEnabled = false
+            missingItem.state = .on
+            fallbackSubmenu.addItem(missingItem)
         }
         fallbackSubmenu.addItem(.separator())
         let doNothingItem = NSMenuItem(
@@ -218,6 +264,11 @@ final class SailorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectLocationItem(_ sender: NSMenuItem) {
         guard let location = sender.representedObject as? NetworkLocation else { return }
         store.selectLocation(location)
+    }
+
+    @objc private func selectRememberedLocationItem(_ sender: NSMenuItem) {
+        guard let selection = sender.representedObject as? RememberedLocationSelection else { return }
+        store.setRememberedLocation(selection.locationName, for: selection.ssid)
     }
 
     @objc private func forgetSSIDItem(_ sender: NSMenuItem) {

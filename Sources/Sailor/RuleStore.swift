@@ -176,6 +176,14 @@ final class SailorStore {
         }
     }
 
+    func setRememberedLocation(_ locationName: String, for ssid: String) {
+        rememberedLocations[ssid] = locationName
+        saveRules()
+        if autoSwitchEnabled && currentSSID == ssid {
+            evaluateAutoSwitch()
+        }
+    }
+
     func forgetSSID(_ ssid: String) {
         rememberedLocations.removeValue(forKey: ssid)
         saveRules()
